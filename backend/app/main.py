@@ -19,6 +19,12 @@ def create_app() -> FastAPI:
     def health():
         return {"ok": True}
 
+    from app.scheduler import start_scheduler
+
+    @app.on_event("startup")
+    def _startup():
+        start_scheduler(app)
+
     return app
 
 
