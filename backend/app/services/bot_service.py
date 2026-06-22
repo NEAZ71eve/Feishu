@@ -1,0 +1,47 @@
+from sqlalchemy.orm import Session
+
+from app.feishu.base import FeishuProvider
+from app.models import Document, User
+from app.services.search_service import search, snippet
+
+
+def build_card(query: str, hits: list[Document]) -> dict:
+    if not hits:
+        return {
+            "config": {"wide_screen_mode": True},
+            "header": {
+                "title": {"tag": "plain_text", "content": f"没有找到关于「{query}」的知识"},
+                "template": "orange",
+            },
+            "elements": [{"tag": "div", "text": {"tag": "lark_md",
+                "content": "试试换个关键词，或联系管理员补充知识。"}}],
+        }
+    elements = []
+    for h in hits[:5]:
+        elements.append({
+            "tag": "div",
+            "text": {"tag": "lark_md",
+                     "content": f"**[{h.title}]({h.feishu_url})**\n{snippet(h.content_text, query)}"},
+        })
+    elements.append({"tag": "hr"})
+    elements.append({"tag": "note",
+                     "elements": [{"tag": "plain_text", "content": f"共 {len(hits)} 条结果，仅展示前 5 条"}]})
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "title": {"tag": "plain_text", "content": f"找到 {len(hits)} 条结果，关于「{query}」"},
+            "template": "green",
+        },
+        "elements": elements,
+    }
+
+
+def handle_message(
+    db: Session, provider: FeishuProvider, feishu_user_id: str, text: str
+) -> dict:
+    user = db.query(User).filter_by(feishu_user_id=feishu_user_id).first()
+    dept_id = user.dept_id if user else None
+    hits = search(db, text, dept_id)
+    card = build_card(text, hits)
+    provider.send_message(feishu_user_id, card)
+    return card
