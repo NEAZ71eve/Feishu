@@ -6,7 +6,7 @@ from testcontainers.postgres import PostgresContainer
 
 @pytest.fixture(scope="session")
 def pg_url():
-    with PostgresContainer("stvecs/pg-zhparser:16") as pg:
+    with PostgresContainer("stvecs/pg-zhparser:16", driver="psycopg") as pg:
         url = pg.get_connection_url()
         # 安装 zhparser 扩展
         eng = create_engine(url)
