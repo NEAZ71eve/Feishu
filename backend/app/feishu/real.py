@@ -1,0 +1,137 @@
+import json
+from typing import Any
+
+import httpx
+
+from app.config import Settings
+from app.feishu.base import DeptInfo, DocMeta, UserContact, UserInfo
+
+
+class RealProvider:
+    def __init__(self, settings: Settings) -> None:
+        self.s = settings
+        self._tenant_token: str | None = None
+
+    @property
+    def base(self) -> str:
+        return "https://open.feishu.cn/open-apis"
+
+    def _tenant_access_token(self) -> str:
+        if self._tenant_token:
+            return self._tenant_token
+        r = httpx.post(
+            f"{self.base}/auth/v3/tenant_access_token/internal",
+            json={"app_id": self.s.feishu_app_id, "app_secret": self.s.feishu_app_secret},
+            timeout=10,
+        )
+        r.raise_for_status()
+        self._tenant_token = r.json()["tenant_access_token"]
+        return self._tenant_token
+
+    def _auth_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self._tenant_access_token()}"}
+
+    def exchange_oauth(self, code: str) -> UserInfo:
+        r = httpx.post(
+            f"{self.base}/authen/v1/access_token",
+            headers=self._auth_headers(),
+            json={"grant_type": "authorization_code", "code": code},
+            timeout=10,
+        )
+        r.raise_for_status()
+        data = r.json()["data"]
+        return UserInfo(
+            feishu_user_id=data["user_id"],
+            name=data.get("name", ""),
+            dept_id=data.get("dept_id"),
+        )
+
+    def list_departments(self) -> list[DeptInfo]:
+        out: list[DeptInfo] = []
+        page_token = ""
+        while True:
+            params: dict[str, Any] = {"page_size": 50}
+            if page_token:
+                params["page_token"] = page_token
+            r = httpx.get(
+                f"{self.base}/contact/v3/departments",
+                headers=self._auth_headers(), params=params, timeout=10,
+            )
+            r.raise_for_status()
+            d = r.json()["data"]
+            for item in d.get("items", []):
+                out.append(DeptInfo(
+                    feishu_dept_id=item["department_id"],
+                    name=item.get("name", ""),
+                    parent_feishu_id=item.get("parent_id"),
+                ))
+            page_token = d.get("page_token", "")
+            if not d.get("has_more"):
+                break
+        return out
+
+    def list_users(self) -> list[UserContact]:
+        out: list[UserContact] = []
+        page_token = ""
+        while True:
+            params: dict[str, Any] = {"page_size": 50}
+            if page_token:
+                params["page_token"] = page_token
+            r = httpx.get(
+                f"{self.base}/contact/v3/users",
+                headers=self._auth_headers(), params=params, timeout=10,
+            )
+            r.raise_for_status()
+            d = r.json()["data"]
+            for item in d.get("items", []):
+                out.append(UserContact(
+                    feishu_user_id=item["user_id"],
+                    name=item.get("name", ""),
+                    feishu_dept_id=item["department_ids"][0] if item.get("department_ids") else None,
+                    active=item.get("status", {}).get("is_activated", True),
+                ))
+            page_token = d.get("page_token", "")
+            if not d.get("has_more"):
+                break
+        return out
+
+    def list_folder_docs(self, folder_token: str) -> list[DocMeta]:
+        r = httpx.get(
+            f"{self.base}/drive/v1/files",
+            headers=self._auth_headers(),
+            params={"folder_token": folder_token, "page_size": 50},
+            timeout=10,
+        )
+        r.raise_for_status()
+        out: list[DocMeta] = []
+        for item in r.json().get("data", {}).get("files", []):
+            ftype = {"doc": "docx", "docx": "docx", "sheet": "sheet", "wiki": "wiki"}.get(item["type"], "docx")
+            out.append(DocMeta(
+                token=item["token"], doc_type=ftype, title=item.get("name", ""),
+                url=f"https://feishu.cn/{item['type']}/{item['token']}",
+                author_feishu_id=None, updated_at=item.get("modified_time"),
+            ))
+        return out
+
+    def get_doc_content(self, doc_token: str, doc_type: str) -> str:
+        if doc_type == "sheet":
+            return "[sheet 内容抽取略]"
+        r = httpx.get(
+            f"{self.base}/docx/v1/documents/{doc_token}/raw_content",
+            headers=self._auth_headers(), timeout=10,
+        )
+        r.raise_for_status()
+        return r.json().get("data", {}).get("content", "")
+
+    def send_message(self, feishu_user_id: str, card: dict[str, Any]) -> None:
+        httpx.post(
+            f"{self.base}/im/v1/messages?receive_id_type=open_id",
+            headers=self._auth_headers(),
+            json={"receive_id": feishu_user_id, "msg_type": "interactive",
+                  "content": json.dumps(card)},
+            timeout=10,
+        )
+
+    def verify_webhook(self, headers: dict[str, str], body: bytes) -> dict[str, Any]:
+        # MVP：仅做最简解析；加密校验留待真实联调
+        return json.loads(body)
