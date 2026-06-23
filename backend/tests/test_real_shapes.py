@@ -114,6 +114,36 @@ def test_real_reply_message_uses_reply_api_endpoint():
     assert isinstance(body["content"], str)  # 卡片 JSON 字符串化
 
 
+def test_real_reply_message_survives_non_json_error_body():
+    """reviewer 指出：reply_message 日志里 r.json() 在非 JSON 错误响应体上会崩。
+    飞书网关偶发返回 HTML/纯文本错误页时不得抛异常吃掉整个 webhook。"""
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"
+    with patch("app.feishu.real.httpx.post") as g:
+        g.return_value.json.side_effect = ValueError("not json")
+        g.return_value.text = "<html>502 Bad Gateway</html>"
+        g.return_value.status_code = 502
+        g.return_value.raise_for_status.return_value = None
+        # 不得抛异常
+        p.reply_message("om_x", {"header": {}})
+
+
+def test_real_reply_message_logs_failure_on_nonzero_code(caplog):
+    """reviewer 指出：reply 失败（code!=0，如 230101 复发/过期 message_id）静默吞掉，
+    webhook 恒返回 ok。应在 ERROR 级别记录失败，便于发现。"""
+    import logging
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"
+    with patch("app.feishu.real.httpx.post") as g:
+        g.return_value.json.return_value = {"code": 230101, "msg": "Sending messages to users is temporarily unavailable."}
+        g.return_value.text = '{"code":230101}'
+        g.return_value.status_code = 200
+        g.return_value.raise_for_status.return_value = None
+        with caplog.at_level(logging.ERROR, logger="bot.webhook"):
+            p.reply_message("om_fail", {"header": {}})
+    assert any("230101" in rec.getMessage() for rec in caplog.records)
+
+
 
 def test_handle_message_looks_up_user_by_open_id(db_session):
     from app.feishu.mock import MockProvider

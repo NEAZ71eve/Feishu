@@ -151,29 +151,45 @@ class RealProvider:
         return r.json().get("data", {}).get("content", "")
 
     def send_message(self, feishu_user_id: str, card: dict[str, Any]) -> None:
-        httpx.post(
+        r = httpx.post(
             f"{self.base}/im/v1/messages?receive_id_type=open_id",
             headers=self._auth_headers(),
             json={"receive_id": feishu_user_id, "msg_type": "interactive",
                   "content": json.dumps(card)},
             timeout=10,
         )
+        self._log_im_result("send_message", feishu_user_id, r)
 
     def reply_message(self, message_id: str, card: dict[str, Any]) -> None:
         # 联调实测：bot 主动 send_message 给用户 p2p 触发 230101（飞书限制 bot 主动发消息）。
         # 正确路径是用 message_id 回复用户消息：POST /im/v1/messages/{message_id}/reply，
         # body 为 {msg_type, content}（无 receive_id）。reply 不受 230101 限制。
-        import logging
         r = httpx.post(
             f"{self.base}/im/v1/messages/{message_id}/reply",
             headers=self._auth_headers(),
             json={"msg_type": "interactive", "content": json.dumps(card)},
             timeout=10,
         )
-        logging.getLogger("bot.webhook").warning(
-            "reply_message message_id=%s status=%s code=%s",
-            message_id, r.status_code, r.json().get("code") if r.text else "?",
-        )
+        self._log_im_result("reply_message", message_id, r)
+
+    @staticmethod
+    def _log_im_result(action: str, target: str, r: httpx.Response) -> None:
+        # 安全解析飞书业务码：响应体可能非 JSON（网关 502/HTML 错误页），不得让
+        # r.json() 抛异常吃掉整个 webhook。code!=0 记 ERROR（reply/send 失败可见），
+        # code==0 记 INFO。不抛异常——避免对永久性失败（230101/过期 message_id）触发
+        # 飞书 webhook 重试风暴。
+        import logging
+        log = logging.getLogger("bot.webhook")
+        code: object = "?"
+        try:
+            code = r.json().get("code")
+        except Exception:
+            pass
+        msg = f"{action} target={target} status={r.status_code} code={code}"
+        if code == 0:
+            log.info(msg)
+        else:
+            log.error("%s body=%s", msg, r.text[:200])
 
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> dict[str, Any]:
         import base64
