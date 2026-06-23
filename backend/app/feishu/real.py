@@ -58,6 +58,7 @@ class RealProvider:
             feishu_user_id=data["user_id"],
             name=data.get("name", ""),
             dept_id=data.get("dept_id"),
+            feishu_open_id=data.get("open_id"),
         )
 
     def list_departments(self) -> list[DeptInfo]:
@@ -103,6 +104,7 @@ class RealProvider:
                     name=item.get("name", ""),
                     feishu_dept_id=item["department_ids"][0] if item.get("department_ids") else None,
                     active=item.get("status", {}).get("is_activated", True),
+                    feishu_open_id=item.get("open_id"),
                 ))
             page_token = d.get("page_token", "")
             if not d.get("has_more"):

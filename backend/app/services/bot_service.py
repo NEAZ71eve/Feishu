@@ -37,11 +37,15 @@ def build_card(query: str, hits: list[Document]) -> dict:
 
 
 def handle_message(
-    db: Session, provider: FeishuProvider, feishu_user_id: str, text: str
+    db: Session, provider: FeishuProvider, recipient_id: str, text: str
 ) -> dict:
-    user = db.query(User).filter_by(feishu_user_id=feishu_user_id).first()
+    # webhook 收到的 recipient_id 是 open_id；先按 open_id 查用户做部门过滤，
+    # 查不到再回退 user_id（兼容 mock smoke 测试与历史调用）。
+    user = db.query(User).filter_by(feishu_open_id=recipient_id).first()
+    if user is None:
+        user = db.query(User).filter_by(feishu_user_id=recipient_id).first()
     dept_id = user.dept_id if user else None
     hits = search(db, text, dept_id)
     card = build_card(text, hits)
-    provider.send_message(feishu_user_id, card)
+    provider.send_message(recipient_id, card)
     return card

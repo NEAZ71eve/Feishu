@@ -32,3 +32,28 @@ def test_real_list_folder_docs_converts_epoch_to_iso():
     # ingest_service 能 fromisoformat 解析（不抛）
     parsed = datetime.fromisoformat(metas[0].updated_at)
     assert parsed.year == 2024
+
+
+def test_handle_message_looks_up_user_by_open_id(db_session):
+    from app.feishu.mock import MockProvider
+    from app.models import Department, Document, User
+    from app.services.bot_service import handle_message
+    from app.services.sync_service import sync_contacts
+
+    sync_contacts(db_session, MockProvider())
+    db_session.commit()
+    # u1 的 open_id 由 mock 提供（见 Step 3 修改）
+    u1 = db_session.query(User).filter_by(feishu_user_id="u1").first()
+    assert u1.feishu_open_id == "ou_u1"
+    # 给 u1 所在部门注入一篇文档
+    d1 = db_session.query(Department).filter_by(feishu_dept_id="d1").first()
+    db_session.add(Document(feishu_doc_token="z", feishu_doc_type="docx",
+                            title="请假流程", content_text="x", feishu_url="u",
+                            owner_dept_id=d1.id, visible_dept_ids=[], sync_status="ok"))
+    db_session.commit()
+    # 用 open_id 触发机器人，应能命中（说明按 open_id 查到了 u1 及其部门）
+    card = handle_message(db_session, MockProvider(), "ou_u1", "请假")
+    assert "请假流程" in str(card)
+    # 回退：传 user_id 仍能工作（向后兼容 smoke）
+    card2 = handle_message(db_session, MockProvider(), "u1", "请假")
+    assert "请假流程" in str(card2)

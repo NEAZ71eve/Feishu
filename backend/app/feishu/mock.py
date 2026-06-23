@@ -5,7 +5,7 @@ from app.feishu.base import DeptInfo, DocMeta, UserContact, UserInfo
 
 class MockProvider:
     def exchange_oauth(self, code: str) -> UserInfo:
-        return UserInfo(feishu_user_id="u1", name="张三", dept_id="d1")
+        return UserInfo(feishu_user_id="u1", name="张三", dept_id="d1", feishu_open_id="ou_u1")
 
     def list_departments(self) -> list[DeptInfo]:
         return [
@@ -15,11 +15,11 @@ class MockProvider:
 
     def list_users(self) -> list[UserContact]:
         return [
-            UserContact("u1", "张三", "d1", True),
-            UserContact("u2", "李四", "d1", True),
-            UserContact("u3", "王五", "d2", True),
-            UserContact("u4", "赵六", "d2", True),
-            UserContact("u5", "钱七", "d1", False),  # 离职
+            UserContact("u1", "张三", "d1", True, "ou_u1"),
+            UserContact("u2", "李四", "d1", True, "ou_u2"),
+            UserContact("u3", "王五", "d2", True, "ou_u3"),
+            UserContact("u4", "赵六", "d2", True, "ou_u4"),
+            UserContact("u5", "钱七", "d1", False, "ou_u5"),  # 离职
         ]
 
     def list_folder_docs(self, folder_token: str) -> list[DocMeta]:

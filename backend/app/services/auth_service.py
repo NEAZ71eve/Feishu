@@ -24,6 +24,7 @@ def login_with_code(db: Session, provider: FeishuProvider, code: str) -> User:
             name=info.name,
             dept_id=_upsert_dept(db, info.dept_id),
             active=True,
+            feishu_open_id=info.feishu_open_id,
         )
         db.add(user)
         db.commit()
@@ -33,6 +34,8 @@ def login_with_code(db: Session, provider: FeishuProvider, code: str) -> User:
     # 同步姓名/部门
     user.name = info.name
     user.dept_id = _upsert_dept(db, info.dept_id)
+    if info.feishu_open_id:
+        user.feishu_open_id = info.feishu_open_id
     db.commit()
     return user
 

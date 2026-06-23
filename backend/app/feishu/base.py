@@ -7,6 +7,7 @@ class UserInfo:
     feishu_user_id: str
     name: str
     dept_id: str | None  # feishu dept id
+    feishu_open_id: str | None = None
 
 
 @dataclass
@@ -22,6 +23,7 @@ class UserContact:
     name: str
     feishu_dept_id: str | None
     active: bool
+    feishu_open_id: str | None = None
 
 
 @dataclass

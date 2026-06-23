@@ -28,12 +28,14 @@ def sync_contacts(db: Session, provider: FeishuProvider) -> None:
             row = User(
                 feishu_user_id=u.feishu_user_id, name=u.name,
                 dept_id=dept_db_id, active=u.active,
+                feishu_open_id=u.feishu_open_id,
             )
             db.add(row)
         else:
             row.name = u.name
             row.dept_id = dept_db_id
             row.active = u.active
+            row.feishu_open_id = u.feishu_open_id or row.feishu_open_id
         row.synced_at = datetime.utcnow()
     db.commit()
 
