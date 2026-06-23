@@ -57,3 +57,39 @@ def test_handle_message_looks_up_user_by_open_id(db_session):
     # 回退：传 user_id 仍能工作（向后兼容 smoke）
     card2 = handle_message(db_session, MockProvider(), "u1", "请假")
     assert "请假流程" in str(card2)
+
+
+import base64
+import hashlib
+import json
+
+
+def _encrypt(key: str, plain: dict) -> bytes:
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    from cryptography.hazmat.primitives import padding as sympad
+    bk = hashlib.sha256(key.encode()).digest()
+    iv = b"0123456789abcdef"
+    pad = sympad.PKCS7(128).padder()
+    data = pad.update(json.dumps(plain).encode()) + pad.finalize()
+    enc = Cipher(algorithms.AES(bk), modes.CBC(iv)).encryptor()
+    ct = enc.update(data) + enc.finalize()
+    return json.dumps({"encrypt": base64.b64encode(iv + ct).decode()}).encode()
+
+
+def test_webhook_url_verification_handshake(client):
+    r = client.post("/api/bot/webhook", json={"type": "url_verification", "challenge": "abc123"})
+    assert r.status_code == 200
+    assert r.json() == {"challenge": "abc123"}
+
+
+def test_webhook_decrypts_encrypted_event(client, monkeypatch):
+    # RealProvider 需要 settings.feishu_encrypt_key 才会解密；client 默认 MockProvider。
+    # 直接对 RealProvider 单测解密路径：
+    from app.feishu.real import RealProvider
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_encrypt_key="mykey", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    body = _encrypt("mykey", {"type": "url_verification", "challenge": "dec_ok"})
+    out = p.verify_webhook({}, body)
+    assert out["type"] == "url_verification"
+    assert out["challenge"] == "dec_ok"

@@ -16,6 +16,8 @@ async def webhook(
 ):
     body = await request.body()
     event = provider.verify_webhook(dict(request.headers), body)
+    if event.get("type") == "url_verification":
+        return {"challenge": event.get("challenge", "")}
     # MVP：仅处理 IM 消息事件
     msg = event.get("event", {}).get("message", {})
     content = msg.get("content", "{}")

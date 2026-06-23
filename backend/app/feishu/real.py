@@ -149,5 +149,25 @@ class RealProvider:
         )
 
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> dict[str, Any]:
-        # MVP：仅做最简解析；加密校验留待真实联调
-        return json.loads(body)
+        import base64
+        import hashlib
+
+        raw = json.loads(body)
+        enc = raw.get("encrypt") if isinstance(raw, dict) else None
+        if enc and self.s.feishu_encrypt_key:
+            raw = json.loads(self._decrypt(enc))
+        return raw
+
+    def _decrypt(self, encrypt: str) -> str:
+        import base64
+        import hashlib
+
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        key = hashlib.sha256(self.s.feishu_encrypt_key.encode()).digest()
+        data = base64.b64decode(encrypt)
+        iv, ciphertext = data[:16], data[16:]
+        decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+        padded = decryptor.update(ciphertext) + decryptor.finalize()
+        pad_len = padded[-1]
+        return padded[:-pad_len].decode()
