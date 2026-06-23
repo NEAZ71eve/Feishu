@@ -102,4 +102,35 @@ body: { "receive_id": "ou_...", "msg_type": "text", "content": "{\"text\":\"...\
 
 ## 端到端联调
 
-（Task 6 填写：通过项 / 遗留项）
+> 联调时间：2026-06-23。cloudflared quick tunnel `https://aware-marker-opposite-jason.trycloudflare.com` → `localhost:8000`。测试文件夹 `YFU2fpDyClwVOkdXxDpcf5jgnyb`（用户已授权应用为协作者 + 后台开通并发布 `drive:drive:readonly`）。测试 docx `PTUWdctofofGEKxm7i7ciXUrncg`（《请假流程说明》，lark-cli docs +create 创建）。
+
+### ✅ 通过项
+
+1. **通讯录同步**：`/contact/v3/users` 列表端点对该应用仅返回 `open_id`/`union_id`（无 `user_id`/`department_ids`，bot 通讯录权限范围所限）。`list_users` 的 `.get("user_id") or .get("open_id")` 容错生效，user 入库 `feishu_user_id=feishu_open_id=ou_9d4d576cf42ad46b709d532d1c729c1c`、name=`不想于勒`。**Task 2 预测的 delta 1 证实并已修复。**
+
+2. **OAuth 免登**（commit ae3ee8a）：
+   - `exchange_oauth` 调 `/authen/v1/access_token` 实测：**成功响应不含 `user_id`**，`data.get("user_id") or data.get("open_id")` 回退 open_id 生效。**Task 2 预测的 delta「exchange_oauth user_id」证实。**
+   - **新发现 bug**：authen 错误响应（OAuth code 一次性，重复消费时）返回顶层 `{code:20003,msg:'code has been used'}`，**无 `data` 字段**。原代码 `r.json()["data"]` → `KeyError` 黑盒。改为检测 `data` 缺失抛含响应体的可读 RuntimeError。TDD 覆盖 `test_real_exchange_oauth_raises_readable_error_on_used_code`。
+   - **新发现 bug**：前端 `Login.tsx` `useEffect` 依赖 `[params,nav]`，React StrictMode 开发模式双调用 effect → `/api/auth/login` 重复调用 → 第二次 `code has been used` 500。`useRef` 守卫确保 OAuth code 只消费一次。登录链路打通，JWT 颁发，超管 `SUPER_ADMIN_FEISHU_USER_IDS=ou_9d4d...` 命中 → 管理页无 403。
+
+3. **文档入库**（Step 4）：
+   - `/drive/v1/files?folder_token=` 实测 ✅（Task 2 未实测项补全）：返回 `data.files[]`，字段 `token`/`type`/`name`/`modified_time`(epoch秒字符串) 与代码一致。**注意 `name` 可能为空字符串**（部分 docx 无标题），`item.get("name","")` 容错正确。
+   - **前置条件**：bot tenant token 默认无权访问用户私有文档，需 (a) 后台开通并**发布版本** `drive:drive:readonly` scope；(b) 用户把文件夹**分享给应用**（添加协作者）。缺任一即 99991672/1770032 forbidden。
+   - `/docx/v1/documents/{token}/raw_content` 实测 ✅（Task 2 唯一未实测项补全）：返回 `data.content` 纯文本，对空文档返回 `\n\n`，对有正文文档返回完整文本。`get_doc_content` 形状假设全部正确。
+   - 入库结果：2 篇 docx `sync_status=ok`，`feishu_updated_at` 由 epoch 秒正确解析为 ISO（`2026-06-23 11:36:08`）——**Task 3 的 `_epoch_to_iso` 修复在真实数据上验证生效**。
+
+4. **检索**（Step 5）：`search("请假")` / `search("审批")` 均命中测试文档，空文档不误命中。ILIKE 检索 + 部门可见性过滤逻辑正确。
+
+5. **bot webhook 公网可达**：cloudflared tunnel `/api/bot/webhook` 经 `https://...trycloudflare.com` 可达后端，`/health` 200。事件订阅地址可配置。
+
+### ⏳ Step 6 待完成
+
+- 飞书后台「事件订阅」配置请求地址 `https://aware-marker-opposite-jason.trycloudflare.com/api/bot/webhook`，通过 `url_verification` 握手。
+- 用户在飞书给机器人发一条消息（建立 p2p 会话 + 触发 `im.message.receive_v1`），验证 `bot.py` 嵌套载荷解析 + `handle_message` 按 open_id 查用户 + 回卡片。
+
+### 遗留项（MVP 可接受）
+
+- 通讯录仅同步到 1 个 user / 0 department（bot 通讯录权限范围所限，非代码缺陷）。`visible_dept_ids` 部门可见性过滤在真实环境因无部门数据暂未端到端验证（mock 已覆盖）。
+- 用户云空间原多为 BITABLE，`ftype` 映射把 bitable 落到 docx → `get_doc_content` 会失败（`sync_status=failed`）。本次联调用 docx 文件夹规避；生产建议显式跳过非 docx 类型或特殊处理 bitable。
+- cloudflared quick tunnel URL 每次启动变化，生产需固定域名或 named tunnel。
+
