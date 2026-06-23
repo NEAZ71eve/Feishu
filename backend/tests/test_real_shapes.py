@@ -76,6 +76,21 @@ def test_real_exchange_oauth_handles_missing_user_id():
     assert info.name == "张三"
 
 
+def test_real_exchange_oauth_raises_readable_error_on_used_code():
+    """联调实测：OAuth code 一次性，重复消费时 authen 返回顶层错误响应
+    {code:20003,msg:'code has been used'}（无 data）。exchange_oauth 不得
+    KeyError('data') 黑盒，应抛含响应体的可读错误，便于前端/日志诊断。"""
+    import pytest
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"
+    fake = {"code": 20003, "msg": "code has been used"}  # 顶层无 data
+    with patch("app.feishu.real.httpx.post") as g:
+        g.return_value.json.return_value = fake
+        g.return_value.raise_for_status.return_value = None
+        with pytest.raises(RuntimeError, match="code has been used"):
+            p.exchange_oauth("stale-code")
+
+
 def test_handle_message_looks_up_user_by_open_id(db_session):
     from app.feishu.mock import MockProvider
     from app.models import Department, Document, User

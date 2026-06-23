@@ -53,7 +53,12 @@ class RealProvider:
             timeout=10,
         )
         r.raise_for_status()
-        data = r.json()["data"]
+        body = r.json()
+        data = body.get("data")
+        if not isinstance(data, dict):
+            # 飞书 authen/v1/access_token 错误响应或非标准结构顶层无 data，
+            # 抛出含完整响应体的可诊断错误（避免 KeyError 黑盒）。
+            raise RuntimeError(f"authen/v1/access_token unexpected response: {body}")
         # authen 响应在部分应用类型下可能不含 user_id（仅 open_id/union_id）——回退 open_id，
         # 避免 KeyError 导致登录失败。user_id 存在时优先用 user_id。
         return UserInfo(
