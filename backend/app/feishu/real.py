@@ -54,9 +54,11 @@ class RealProvider:
         )
         r.raise_for_status()
         data = r.json()["data"]
+        # authen 响应在部分应用类型下可能不含 user_id（仅 open_id/union_id）——回退 open_id，
+        # 避免 KeyError 导致登录失败。user_id 存在时优先用 user_id。
         return UserInfo(
-            feishu_user_id=data["user_id"],
-            name=data.get("name", ""),
+            feishu_user_id=data.get("user_id") or data.get("open_id"),
+            name=data.get("name") or "",
             dept_id=data.get("dept_id"),
             feishu_open_id=data.get("open_id"),
         )
@@ -99,11 +101,15 @@ class RealProvider:
             r.raise_for_status()
             d = r.json()["data"]
             for item in d.get("items", []):
+                # 真实 /contact/v3/users 在应用通讯录权限范围/权限不足时，可能只返回
+                # open_id/union_id 而缺 user_id/name/department_ids/status——全部用 .get 容错，
+                # user_id 缺失时回退 open_id（User.feishu_user_id 非空约束），name 缺失用空串。
+                dept_ids = item.get("department_ids") or []
                 out.append(UserContact(
-                    feishu_user_id=item["user_id"],
-                    name=item.get("name", ""),
-                    feishu_dept_id=item["department_ids"][0] if item.get("department_ids") else None,
-                    active=item.get("status", {}).get("is_activated", True),
+                    feishu_user_id=item.get("user_id") or item.get("open_id"),
+                    name=item.get("name") or "",
+                    feishu_dept_id=dept_ids[0] if dept_ids else None,
+                    active=(item.get("status") or {}).get("is_activated", True),
                     feishu_open_id=item.get("open_id"),
                 ))
             page_token = d.get("page_token", "")

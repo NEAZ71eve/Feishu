@@ -34,6 +34,48 @@ def test_real_list_folder_docs_converts_epoch_to_iso():
     assert parsed.year == 2024
 
 
+def test_real_list_users_handles_missing_user_id():
+    """真实 /contact/v3/users 在应用通讯录权限不足时仅返回 open_id/union_id，
+    缺 user_id/name/department_ids/status——list_users 不得 KeyError，应回退 open_id。"""
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"  # bypass incidental auth POST
+    fake = {
+        "data": {
+            "items": [
+                {"open_id": "ou_x", "union_id": "on_x", "mobile_visible": True},
+            ],
+            "has_more": False,
+        }
+    }
+    with patch("app.feishu.real.httpx.get") as g:
+        g.return_value.json.return_value = fake
+        g.return_value.raise_for_status.return_value = None
+        users = p.list_users()
+    assert len(users) == 1
+    u = users[0]
+    # user_id 缺失时回退 open_id，保证 feishu_user_id 非空（User.feishu_user_id not null）
+    assert u.feishu_user_id == "ou_x"
+    assert u.feishu_open_id == "ou_x"
+    assert u.name == ""  # name 缺失用空串
+    assert u.feishu_dept_id is None  # department_ids 缺失
+    assert u.active is True  # status 缺失默认 active
+
+
+def test_real_exchange_oauth_handles_missing_user_id():
+    """authen/v1/access_token 在部分应用类型下可能仅返回 open_id/union_id 而无 user_id——
+    exchange_oauth 不得 KeyError，应回退 open_id 作为 feishu_user_id。"""
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"  # bypass tenant-token POST
+    fake = {"data": {"open_id": "ou_y", "union_id": "on_y", "name": "张三"}}
+    with patch("app.feishu.real.httpx.post") as g:
+        g.return_value.json.return_value = fake
+        g.return_value.raise_for_status.return_value = None
+        info = p.exchange_oauth("any-code")
+    assert info.feishu_user_id == "ou_y"  # user_id 缺失回退 open_id
+    assert info.feishu_open_id == "ou_y"
+    assert info.name == "张三"
+
+
 def test_handle_message_looks_up_user_by_open_id(db_session):
     from app.feishu.mock import MockProvider
     from app.models import Department, Document, User
