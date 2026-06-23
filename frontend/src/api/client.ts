@@ -25,9 +25,9 @@ async function request(path: string, init: RequestInit = {}) {
 }
 
 export const api = {
-  login: (code: string) => fetch(`/auth/login?code=${code}`).then((r) => r.json()),
-  search: (q: string) => request(`/search?q=${encodeURIComponent(q)}`),
-  listFolders: () => request(`/admin/folders`),
+  login: (code: string) => fetch(`/api/auth/login?code=${code}`).then((r) => r.json()),
+  search: (q: string) => request(`/api/search?q=${encodeURIComponent(q)}`),
+  listFolders: () => request(`/api/admin/folders`),
   addFolder: (token: string, name: string) =>
-    request(`/admin/folders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feishu_folder_token: token, name }) }),
+    request(`/api/admin/folders`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feishu_folder_token: token, name }) }),
 };

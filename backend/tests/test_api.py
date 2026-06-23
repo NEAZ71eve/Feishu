@@ -43,7 +43,7 @@ def client(db_session, monkeypatch):
 
 
 def _login(client):
-    r = client.get("/auth/login?code=code")
+    r = client.get("/api/auth/login?code=code")
     assert r.status_code == 200
     return r.json()["token"]
 
@@ -54,7 +54,7 @@ def test_auth_login_returns_token(client):
 
 
 def test_search_requires_auth(client):
-    r = client.get("/search?q=请假")
+    r = client.get("/api/search?q=请假")
     assert r.status_code == 401
 
 
@@ -69,7 +69,7 @@ def test_search_returns_hits(client):
                     content_text="请假说明", feishu_url="u",
                     owner_dept_id=d1.id, visible_dept_ids=[], sync_status="ok"))
     db.commit()
-    r = client.get("/search?q=请假", headers={"Authorization": f"Bearer {tok}"})
+    r = client.get("/api/search?q=请假", headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 200
     assert len(r.json()["hits"]) == 1
 
@@ -79,7 +79,7 @@ def test_admin_requires_admin(client, monkeypatch):
     # test_admin_folder_as_admin 的 setenv 会被 monkeypatch 自动还原）。
     monkeypatch.delenv("SUPER_ADMIN_FEISHU_USER_IDS", raising=False)
     tok = _login(client)
-    r = client.post("/admin/folders", headers={"Authorization": f"Bearer {tok}"},
+    r = client.post("/api/admin/folders", headers={"Authorization": f"Bearer {tok}"},
                     json={"feishu_folder_token": "root", "name": "root"})
     assert r.status_code == 403
 
@@ -91,6 +91,6 @@ def test_admin_folder_as_admin(client, monkeypatch):
     # 改用环境变量：原始 get_settings() 会读到 SUPER_ADMIN_FEISHU_USER_IDS=u1。
     monkeypatch.setenv("SUPER_ADMIN_FEISHU_USER_IDS", "u1")
     tok = _login(client)
-    r = client.post("/admin/folders", headers={"Authorization": f"Bearer {tok}"},
+    r = client.post("/api/admin/folders", headers={"Authorization": f"Bearer {tok}"},
                     json={"feishu_folder_token": "root", "name": "root"})
     assert r.status_code == 200
