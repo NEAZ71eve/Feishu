@@ -39,3 +39,11 @@ def start_scheduler(app=None) -> BackgroundScheduler:
     sched.start()
     _scheduler = sched
     return sched
+
+
+def shutdown_scheduler() -> None:
+    global _scheduler
+    if _scheduler is None:
+        return
+    _scheduler.shutdown(wait=False)
+    _scheduler = None
