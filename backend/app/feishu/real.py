@@ -1,10 +1,24 @@
 import json
+from datetime import datetime
 from typing import Any
 
 import httpx
 
 from app.config import Settings
 from app.feishu.base import DeptInfo, DocMeta, UserContact, UserInfo
+
+
+def _epoch_to_iso(v: str | None) -> str | None:
+    """飞书 modified_time 可能是 epoch 秒/毫秒字符串，也可能是 ISO；统一成 naive ISO。"""
+    if not v:
+        return None
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return v  # 已是 ISO 或未知格式，原样返回
+    if n > 1_000_000_000_000:  # 毫秒
+        n //= 1000
+    return datetime.utcfromtimestamp(n).isoformat()
 
 
 class RealProvider:
@@ -109,7 +123,7 @@ class RealProvider:
             out.append(DocMeta(
                 token=item["token"], doc_type=ftype, title=item.get("name", ""),
                 url=f"https://feishu.cn/{item['type']}/{item['token']}",
-                author_feishu_id=None, updated_at=item.get("modified_time"),
+                author_feishu_id=None, updated_at=_epoch_to_iso(item.get("modified_time")),
             ))
         return out
 
