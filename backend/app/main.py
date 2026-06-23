@@ -19,10 +19,14 @@ def create_app() -> FastAPI:
     def health():
         return {"ok": True}
 
+    from app.db import engine
+    from app.models.base import Base
     from app.scheduler import shutdown_scheduler, start_scheduler
 
     @app.on_event("startup")
     def _startup():
+        # MVP: auto-create schema on boot (no Alembic migrations yet).
+        Base.metadata.create_all(bind=engine)
         start_scheduler(app)
 
     @app.on_event("shutdown")

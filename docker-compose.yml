@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: stvecs/pg-zhparser:16
+    image: postgres:15-alpine
     environment:
       POSTGRES_USER: kb
       POSTGRES_PASSWORD: kb
