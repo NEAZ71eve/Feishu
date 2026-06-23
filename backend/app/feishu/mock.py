@@ -36,6 +36,10 @@ class MockProvider:
         # mock：记录最后发送的卡片供测试断言
         self.last_sent = (feishu_user_id, card)
 
+    def reply_message(self, message_id: str, card: dict[str, Any]) -> None:
+        # mock：记录最后回复的卡片供测试断言
+        self.last_reply = (message_id, card)
+
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> dict[str, Any]:
         import json
         return json.loads(body)

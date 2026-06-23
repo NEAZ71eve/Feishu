@@ -125,12 +125,42 @@ body: { "receive_id": "ou_...", "msg_type": "text", "content": "{\"text\":\"...\
 
 ### ⏳ Step 6 待完成
 
-- 飞书后台「事件订阅」配置请求地址 `https://aware-marker-opposite-jason.trycloudflare.com/api/bot/webhook`，通过 `url_verification` 握手。
-- 用户在飞书给机器人发一条消息（建立 p2p 会话 + 触发 `im.message.receive_v1`），验证 `bot.py` 嵌套载荷解析 + `handle_message` 按 open_id 查用户 + 回卡片。
+（已完成，见下）
 
 ### 遗留项（MVP 可接受）
 
 - 通讯录仅同步到 1 个 user / 0 department（bot 通讯录权限范围所限，非代码缺陷）。`visible_dept_ids` 部门可见性过滤在真实环境因无部门数据暂未端到端验证（mock 已覆盖）。
 - 用户云空间原多为 BITABLE，`ftype` 映射把 bitable 落到 docx → `get_doc_content` 会失败（`sync_status=failed`）。本次联调用 docx 文件夹规避；生产建议显式跳过非 docx 类型或特殊处理 bitable。
 - cloudflared quick tunnel URL 每次启动变化，生产需固定域名或 named tunnel。
+
+### ✅ Step 6 bot Q&A 回卡片（commit 见 reply 路径提交）
+
+**联调实测发现第 3 个真实 bug**：bot 主动 `send_message` 给用户 p2p 消息触发 `230101 "Sending messages to users is temporarily unavailable"`（飞书限制 bot 主动发消息给用户）。即便 bot 已发布、`im:message` scope 已开通、用户已主动给 bot 发消息建立会话，主动 send 仍 230101。
+
+**正确路径**：webhook 收到 `im.message.receive_v1` 后，取 `event.event.message.message_id`，用 **reply API** `POST /im/v1/messages/{message_id}/reply`（body `{msg_type, content}`，无 `receive_id`）回复用户消息。reply 不受 230101 限制。
+
+实测：手动调 reply API → `code=0 success`；webhook 端到端 → `reply_message code=0`，飞书端收到检索卡片。
+
+**改动**：
+- `FeishuProvider` 协议 + Real/Mock 实现新增 `reply_message(message_id, card)`。
+- `handle_message` 新增可选 `message_id` 参数：有则走 `reply_message`（webhook 路径），无则回退 `send_message`（兼容 mock 测试与无 webhook 上下文调用）。
+- `bot.py` 取 `message_id` 传入 `handle_message`。
+- TDD：`test_real_reply_message_uses_reply_api_endpoint` 断言打 reply 端点 + body 无 receive_id。40/40 测试通过。
+
+**应用收敛**：联调中发现 OAuth/通讯录/入库与 bot 事件分属两个 app（`open_id` 应用维度，跨应用报 `cross app` 99992361）。最终收敛到单一知识库应用 `cli_aab256cb44f8dbe5`：开通 `drive:drive:readonly` + `im:message` + `contact:contact`（contact 应用态 scope 仍未完全生效，通讯录同步报 400 非致命）+ 注册重定向 URI + 发布版本。`SUPER_ADMIN_FEISHU_USER_IDS` 改为该应用维度 open_id `ou_df4b67415565521009970e35d3c155a8`。
+
+### 端到端联调总结
+
+三个 deferred 的真实模式 bug 全部在联调中实测发现并 TDD 修复：
+1. ingest 时间戳 epoch→ISO（Task 3，真实数据验证 `_epoch_to_iso` 生效）
+2. bot 按 open_id 查用户（Task 4，真实 webhook `sender.sender_id.open_id` 验证）
+3. webhook url_verification 握手 + AES 解密（Task 5，经隧道握手验证通过）
+
+联调额外发现并修复 3 个真实 bug：
+4. `exchange_oauth` authen 错误响应（code used）顶层无 `data` → KeyError 黑盒（改可读错误）
+5. 前端 Login.tsx StrictMode 双调用导致 OAuth code 复用（useRef 守卫）
+6. bot 主动 send_message 230101 → 改 reply API 路径
+
+唯一未完全解决：contact 应用态 scope（通讯录同步报 400，非致命，部门可见性过滤 mock 已覆盖）。
+
 

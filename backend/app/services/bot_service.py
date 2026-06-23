@@ -37,7 +37,8 @@ def build_card(query: str, hits: list[Document]) -> dict:
 
 
 def handle_message(
-    db: Session, provider: FeishuProvider, recipient_id: str, text: str
+    db: Session, provider: FeishuProvider, recipient_id: str, text: str,
+    message_id: str | None = None,
 ) -> dict:
     # webhook 收到的 recipient_id 是 open_id；先按 open_id 查用户做部门过滤，
     # 查不到再回退 user_id（兼容 mock smoke 测试与历史调用）。
@@ -47,5 +48,11 @@ def handle_message(
     dept_id = user.dept_id if user else None
     hits = search(db, text, dept_id)
     card = build_card(text, hits)
-    provider.send_message(recipient_id, card)
+    # 联调实测：bot 主动 send_message 给用户 p2p 触发 230101（飞书限制）。
+    # 有 message_id 时走 reply 路径（回复用户消息，不受 230101 限制）；
+    # 无 message_id 时回退 send_message（兼容 mock 测试与无 webhook 上下文的调用）。
+    if message_id:
+        provider.reply_message(message_id, card)
+    else:
+        provider.send_message(recipient_id, card)
     return card

@@ -91,6 +91,30 @@ def test_real_exchange_oauth_raises_readable_error_on_used_code():
             p.exchange_oauth("stale-code")
 
 
+def test_real_reply_message_uses_reply_api_endpoint():
+    """联调实测：bot 主动 send_message 给用户 p2p 触发 230101（飞书限制）。
+    正确路径是用 message_id 回复：POST /im/v1/messages/{message_id}/reply。
+    reply_message 必须打 reply 端点（而非 send_message 的 /im/v1/messages），
+    body 为 {msg_type, content}（无 receive_id）。"""
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"
+    fake = {"code": 0, "msg": "success", "data": {"message_id": "om_new"}}
+    with patch("app.feishu.real.httpx.post") as g:
+        g.return_value.json.return_value = fake
+        g.return_value.raise_for_status.return_value = None
+        p.reply_message("om_orig123", {"header": {}})
+    # 断言：打的是 reply 端点
+    call = g.call_args
+    url = call.args[0]
+    assert "/im/v1/messages/om_orig123/reply" in url
+    # 断言：body 无 receive_id，有 msg_type=interactive + content JSON 字符串
+    body = call.kwargs["json"]
+    assert "receive_id" not in body
+    assert body["msg_type"] == "interactive"
+    assert isinstance(body["content"], str)  # 卡片 JSON 字符串化
+
+
+
 def test_handle_message_looks_up_user_by_open_id(db_session):
     from app.feishu.mock import MockProvider
     from app.models import Department, Document, User

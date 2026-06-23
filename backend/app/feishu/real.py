@@ -159,6 +159,22 @@ class RealProvider:
             timeout=10,
         )
 
+    def reply_message(self, message_id: str, card: dict[str, Any]) -> None:
+        # 联调实测：bot 主动 send_message 给用户 p2p 触发 230101（飞书限制 bot 主动发消息）。
+        # 正确路径是用 message_id 回复用户消息：POST /im/v1/messages/{message_id}/reply，
+        # body 为 {msg_type, content}（无 receive_id）。reply 不受 230101 限制。
+        import logging
+        r = httpx.post(
+            f"{self.base}/im/v1/messages/{message_id}/reply",
+            headers=self._auth_headers(),
+            json={"msg_type": "interactive", "content": json.dumps(card)},
+            timeout=10,
+        )
+        logging.getLogger("bot.webhook").warning(
+            "reply_message message_id=%s status=%s code=%s",
+            message_id, r.status_code, r.json().get("code") if r.text else "?",
+        )
+
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> dict[str, Any]:
         import base64
         import hashlib
