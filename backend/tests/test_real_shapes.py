@@ -49,7 +49,7 @@ def test_handle_message_looks_up_user_by_open_id(db_session):
     d1 = db_session.query(Department).filter_by(feishu_dept_id="d1").first()
     db_session.add(Document(feishu_doc_token="z", feishu_doc_type="docx",
                             title="请假流程", content_text="x", feishu_url="u",
-                            owner_dept_id=d1.id, visible_dept_ids=[], sync_status="ok"))
+                            owner_dept_id=d1.id, visible_dept_ids=[d1.id], sync_status="ok"))
     db_session.commit()
     # 用 open_id 触发机器人，应能命中（说明按 open_id 查到了 u1 及其部门）
     card = handle_message(db_session, MockProvider(), "ou_u1", "请假")
