@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -18,7 +18,7 @@ def _epoch_to_iso(v: str | None) -> str | None:
         return v  # 已是 ISO 或未知格式，原样返回
     if n > 1_000_000_000_000:  # 毫秒
         n //= 1000
-    return datetime.utcfromtimestamp(n).isoformat()
+    return datetime.fromtimestamp(n, tz=timezone.utc).replace(tzinfo=None).isoformat()
 
 
 class RealProvider:

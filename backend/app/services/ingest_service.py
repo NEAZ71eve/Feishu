@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,6 @@ def ingest_doc(
     doc.title = meta.title or doc.title
     doc.feishu_url = meta.url or doc.feishu_url
     doc.feishu_updated_at = datetime.fromisoformat(meta.updated_at) if meta.updated_at else None
-    doc.synced_at = datetime.utcnow()
+    doc.synced_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     return doc

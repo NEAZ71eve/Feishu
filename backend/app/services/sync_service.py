@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
@@ -36,7 +36,7 @@ def sync_contacts(db: Session, provider: FeishuProvider) -> None:
             row.dept_id = dept_db_id
             row.active = u.active
             row.feishu_open_id = u.feishu_open_id or row.feishu_open_id
-        row.synced_at = datetime.utcnow()
+        row.synced_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
 
 

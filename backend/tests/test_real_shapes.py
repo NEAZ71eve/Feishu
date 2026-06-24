@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from app.feishu.real import RealProvider
@@ -27,8 +27,8 @@ def test_real_list_folder_docs_converts_epoch_to_iso():
         g.return_value.json.return_value = fake
         g.return_value.raise_for_status.return_value = None
         metas = p.list_folder_docs("fld")
-    assert metas[0].updated_at == datetime.utcfromtimestamp(1717200000).isoformat()
-    assert metas[1].updated_at == datetime.utcfromtimestamp(1717300000).isoformat()
+    assert metas[0].updated_at == datetime.fromtimestamp(1717200000, tz=timezone.utc).replace(tzinfo=None).isoformat()
+    assert metas[1].updated_at == datetime.fromtimestamp(1717300000, tz=timezone.utc).replace(tzinfo=None).isoformat()
     # ingest_service 能 fromisoformat 解析（不抛）
     parsed = datetime.fromisoformat(metas[0].updated_at)
     assert parsed.year == 2024
@@ -204,3 +204,12 @@ def test_webhook_decrypts_encrypted_event(client, monkeypatch):
     out = p.verify_webhook({}, body)
     assert out["type"] == "url_verification"
     assert out["challenge"] == "dec_ok"
+
+
+def test_epoch_to_iso_emits_no_deprecation_warning():
+    """utcfromtimestamp 自 3.12 deprecated——_epoch_to_iso 不得触发 DeprecationWarning。"""
+    import warnings
+    from app.feishu.real import _epoch_to_iso
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        assert _epoch_to_iso("1717200000") is not None
