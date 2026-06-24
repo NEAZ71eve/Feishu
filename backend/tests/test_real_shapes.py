@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import json
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -192,11 +195,6 @@ def test_handle_message_looks_up_user_by_open_id(db_session):
     assert "请假流程" in str(card2)
 
 
-import base64
-import hashlib
-import json
-
-
 def _encrypt(key: str, plain: dict) -> bytes:
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as sympad
@@ -215,7 +213,7 @@ def test_webhook_url_verification_handshake(client):
     assert r.json() == {"challenge": "abc123"}
 
 
-def test_webhook_decrypts_encrypted_event(client, monkeypatch):
+def test_webhook_decrypts_encrypted_event():
     # RealProvider 需要 settings.feishu_encrypt_key 才会解密；client 默认 MockProvider。
     # 直接对 RealProvider 单测解密路径：
     from app.feishu.real import RealProvider

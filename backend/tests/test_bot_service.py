@@ -33,3 +33,25 @@ def test_handle_message_pushes_card(db_session):
     assert hasattr(p, "last_sent")
     assert p.last_sent[0] == "u1"
     assert "请假流程" in str(p.last_sent[1])
+
+
+def test_handle_message_with_message_id_replies(db_session):
+    """有 message_id 时走 reply 路径（绕过 230101），不调 send_message。"""
+    _seed(db_session)
+    p = MockProvider()
+    card = handle_message(db_session, p, "ou_u1", "请假", message_id="om_x")
+    assert hasattr(p, "last_reply")
+    assert p.last_reply[0] == "om_x"
+    assert "请假流程" in str(p.last_reply[1])
+    # reply 路径不应触发 send_message
+    assert not hasattr(p, "last_sent")
+
+
+def test_handle_message_without_message_id_sends(db_session):
+    """无 message_id 时回退 send_message（兼容 mock 测试与无 webhook 上下文调用）。"""
+    _seed(db_session)
+    p = MockProvider()
+    handle_message(db_session, p, "ou_u1", "请假")
+    assert hasattr(p, "last_sent")
+    assert p.last_sent[0] == "ou_u1"
+    assert not hasattr(p, "last_reply")
