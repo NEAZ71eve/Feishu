@@ -2,7 +2,7 @@ import base64
 import hashlib
 import json
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.feishu.real import RealProvider
 from app.config import Settings
@@ -15,7 +15,8 @@ def _settings():
 
 def test_real_list_folder_docs_converts_epoch_to_iso():
     p = RealProvider(_settings())
-    p._tenant_token = "fake-tenant-token"  # bypass incidental auth POST; test only patches httpx.get
+    p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass auth POST; test only patches httpx.get
     fake = {
         "data": {
             "files": [
@@ -41,7 +42,8 @@ def test_real_list_users_handles_missing_user_id():
     """真实 /contact/v3/users 在应用通讯录权限不足时仅返回 open_id/union_id，
     缺 user_id/name/department_ids/status——list_users 不得 KeyError，应回退 open_id。"""
     p = RealProvider(_settings())
-    p._tenant_token = "fake-tenant-token"  # bypass incidental auth POST
+    p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass auth POST
     fake = {
         "data": {
             "items": [
@@ -65,11 +67,16 @@ def test_real_list_users_handles_missing_user_id():
 
 
 def test_list_users_breaks_on_unchanged_page_token():
-    """飞书异常返回 has_more=True 但 page_token 不变时，list_users 不得死循环。"""
+    """飞书异常返回 has_more=True 但 page_token 不变时，list_users 不得死循环，
+    且不得丢弃当前页（可能含唯一数据）。"""
     p = RealProvider(_settings())
     p._tenant_token = "fake-tenant-token"
-    # 两页都 has_more=True 且 page_token 相同——无守卫会无限循环。
-    fake = {"data": {"items": [{"open_id": "ou_a"}], "has_more": True, "page_token": "stuck"}}
+    p._token_expire = float("inf")  # bypass auth POST; new cache logic gates on expire
+    # 两页 has_more=True 且 page_token 相同（"stuck"），但 items 不同——证明 page2 唯一数据被收集。
+    pages = [
+        {"data": {"items": [{"open_id": "ou_a"}], "has_more": True, "page_token": "stuck"}},
+        {"data": {"items": [{"open_id": "ou_b"}], "has_more": True, "page_token": "stuck"}},
+    ]
     calls = {"n": 0}
 
     class _Resp:
@@ -79,18 +86,75 @@ def test_list_users_breaks_on_unchanged_page_token():
             calls["n"] += 1
             if calls["n"] > 3:
                 raise AssertionError("list_users did not terminate (infinite loop)")
-            return fake
+            return pages[calls["n"] - 1]
 
     with patch("app.feishu.real.httpx.get", return_value=_Resp()):
         users = p.list_users()
-    assert len(users) == 1
+    # page1 (ou_a) + page2 (ou_b) 都被收集；page_token==prev 后终止，无第三次请求越界
+    assert [u.feishu_open_id for u in users] == ["ou_a", "ou_b"]
+    assert calls["n"] == 2
+
+
+def test_list_departments_breaks_on_unchanged_page_token():
+    """飞书异常返回 has_more=True 但 page_token 不变时，list_departments 不得死循环，
+    且不得丢弃当前页（可能含唯一数据）。"""
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass auth POST; new cache logic gates on expire
+    # 两页 has_more=True 且 page_token 相同（"stuck"），但 items 不同——证明 page2 唯一数据被收集。
+    pages = [
+        {"data": {"items": [{"department_id": "od_a"}], "has_more": True, "page_token": "stuck"}},
+        {"data": {"items": [{"department_id": "od_b"}], "has_more": True, "page_token": "stuck"}},
+    ]
+    calls = {"n": 0}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            calls["n"] += 1
+            if calls["n"] > 3:
+                raise AssertionError("list_departments did not terminate (infinite loop)")
+            return pages[calls["n"] - 1]
+
+    with patch("app.feishu.real.httpx.get", return_value=_Resp()):
+        depts = p.list_departments()
+    # page1 (od_a) + page2 (od_b) 都被收集；page_token==prev 后终止，无第三次请求越界
+    assert [d.feishu_dept_id for d in depts] == ["od_a", "od_b"]
+    assert calls["n"] == 2
+
+
+def test_tenant_token_cached_within_expiry_and_refreshes_after():
+    """lru_cache 使 provider 跨请求复用；_tenant_token 必须按 expire 失效，否则 ~2h 后同步 401。"""
+    p = RealProvider(_settings())
+    calls = {"n": 0}
+
+    def fake_post(url, **kw):
+        calls["n"] += 1
+        resp = MagicMock()
+        resp.raise_for_status.return_value = None
+        resp.json.return_value = {"tenant_access_token": f"tok{calls['n']}", "expire": 100}
+        return resp
+
+    with patch("app.feishu.real.httpx.post", side_effect=fake_post), \
+         patch("app.feishu.real.time.time", return_value=1000.0):
+        assert p._tenant_access_token() == "tok1"
+        # 未过期：复用缓存，不重新请求
+        assert p._tenant_access_token() == "tok1"
+        assert calls["n"] == 1
+    # 越过过期点（expire=100，余量 60，有效至 t=1040）
+    with patch("app.feishu.real.httpx.post", side_effect=fake_post), \
+         patch("app.feishu.real.time.time", return_value=2000.0):
+        assert p._tenant_access_token() == "tok2"
+        assert calls["n"] == 2
 
 
 def test_real_exchange_oauth_handles_missing_user_id():
     """authen/v1/access_token 在部分应用类型下可能仅返回 open_id/union_id 而无 user_id——
     exchange_oauth 不得 KeyError，应回退 open_id 作为 feishu_user_id。"""
     p = RealProvider(_settings())
-    p._tenant_token = "fake-tenant-token"  # bypass tenant-token POST
+    p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass tenant-token POST
     fake = {"data": {"open_id": "ou_y", "union_id": "on_y", "name": "张三"}}
     with patch("app.feishu.real.httpx.post") as g:
         g.return_value.json.return_value = fake
@@ -108,6 +172,7 @@ def test_real_exchange_oauth_raises_readable_error_on_used_code():
     import pytest
     p = RealProvider(_settings())
     p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass auth POST; new cache logic gates on expire
     fake = {"code": 20003, "msg": "code has been used"}  # 顶层无 data
     with patch("app.feishu.real.httpx.post") as g:
         g.return_value.json.return_value = fake
@@ -123,6 +188,7 @@ def test_real_reply_message_uses_reply_api_endpoint():
     body 为 {msg_type, content}（无 receive_id）。"""
     p = RealProvider(_settings())
     p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass auth POST; new cache logic gates on expire
     fake = {"code": 0, "msg": "success", "data": {"message_id": "om_new"}}
     with patch("app.feishu.real.httpx.post") as g:
         g.return_value.json.return_value = fake
@@ -144,6 +210,7 @@ def test_real_reply_message_survives_non_json_error_body():
     飞书网关偶发返回 HTML/纯文本错误页时不得抛异常吃掉整个 webhook。"""
     p = RealProvider(_settings())
     p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass auth POST; new cache logic gates on expire
     with patch("app.feishu.real.httpx.post") as g:
         g.return_value.json.side_effect = ValueError("not json")
         g.return_value.text = "<html>502 Bad Gateway</html>"
@@ -159,6 +226,7 @@ def test_real_reply_message_logs_failure_on_nonzero_code(caplog):
     import logging
     p = RealProvider(_settings())
     p._tenant_token = "fake-tenant-token"
+    p._token_expire = float("inf")  # bypass auth POST; new cache logic gates on expire
     with patch("app.feishu.real.httpx.post") as g:
         g.return_value.json.return_value = {"code": 230101, "msg": "Sending messages to users is temporarily unavailable."}
         g.return_value.text = '{"code":230101}'
@@ -215,13 +283,17 @@ def test_webhook_url_verification_handshake(client):
 
 def test_webhook_decrypts_encrypted_event():
     # RealProvider 需要 settings.feishu_encrypt_key 才会解密；client 默认 MockProvider。
-    # 直接对 RealProvider 单测解密路径：
+    # 直接对 RealProvider 单测解密路径：配置了 encrypt_key 后必须携带有效签名，否则被拒。
+    import hashlib
     from app.feishu.real import RealProvider
     s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
                  feishu_encrypt_key="mykey", jwt_secret="strong-secret")
     p = RealProvider(s)
     body = _encrypt("mykey", {"type": "url_verification", "challenge": "dec_ok"})
-    out = p.verify_webhook({}, body)
+    ts, nonce = "1700000000", "n1"
+    sig = hashlib.sha256(f"{ts}{nonce}mykey".encode() + body).hexdigest()
+    headers = {"X-Lark-Signature": sig, "X-Lark-Request-Timestamp": ts, "X-Lark-Request-Nonce": nonce}
+    out = p.verify_webhook(headers, body)
     assert out["type"] == "url_verification"
     assert out["challenge"] == "dec_ok"
 
@@ -282,6 +354,28 @@ def test_webhook_accepts_matched_verification_token():
     body = b'{"type":"url_verification","challenge":"ok","token":"real-tok"}'
     out = p.verify_webhook({}, body)
     assert out["challenge"] == "ok"
+
+
+def test_webhook_rejects_absent_signature_when_configured():
+    """配置了 encrypt_key 后，伪造者省略 X-Lark-Signature 不得绕过校验——缺失即拒。"""
+    import pytest
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_encrypt_key="sek", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    body = b'{"type":"url_verification","challenge":"x"}'
+    with pytest.raises(PermissionError):
+        p.verify_webhook({}, body)  # 无任何签名头
+
+
+def test_webhook_rejects_absent_token_when_configured():
+    """配置了 verification_token 后，载荷省略 token 字段不得绕过校验——缺失即拒。"""
+    import pytest
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_verification_token="real-tok", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    body = b'{"type":"url_verification","challenge":"x"}'  # 无 token 字段
+    with pytest.raises(PermissionError):
+        p.verify_webhook({}, body)
 
 
 def test_decrypt_rejects_invalid_padding():

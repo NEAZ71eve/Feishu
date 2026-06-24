@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -33,13 +34,16 @@ class RealProvider:
     def __init__(self, settings: Settings) -> None:
         self.s = settings
         self._tenant_token: str | None = None
+        self._token_expire: float = 0.0
 
     @property
     def base(self) -> str:
         return "https://open.feishu.cn/open-apis"
 
     def _tenant_access_token(self) -> str:
-        if self._tenant_token:
+        # 缓存 tenant token 直到接近过期（飞书 expire，秒），避免每请求刷新；
+        # lru_cache 使 provider 跨请求复用，故必须显式按 expire 失效，否则 ~2h 后同步全 401。
+        if self._tenant_token and self._token_expire and time.time() < self._token_expire:
             return self._tenant_token
         r = httpx.post(
             f"{self.base}/auth/v3/tenant_access_token/internal",
@@ -47,7 +51,10 @@ class RealProvider:
             timeout=10,
         )
         r.raise_for_status()
-        self._tenant_token = r.json()["tenant_access_token"]
+        body = r.json()
+        self._tenant_token = body["tenant_access_token"]
+        expire = body.get("expire", 7200)
+        self._token_expire = time.time() + expire - 60  # 60s 安全余量
         return self._tenant_token
 
     def _auth_headers(self) -> dict[str, str]:
@@ -90,18 +97,18 @@ class RealProvider:
             )
             r.raise_for_status()
             d = r.json()["data"]
-            page_token = d.get("page_token", "")
-            # 死循环守卫：page_token 未变却 has_more=True（飞书未推进分页），强制退出且
-            # 不收集本页 items（重复页，sync 按 feishu_dept_id upsert 本就会去重）。
-            if d.get("has_more") and page_token == prev:
-                break
             for item in d.get("items", []):
                 out.append(DeptInfo(
                     feishu_dept_id=item["department_id"],
                     name=item.get("name", ""),
                     parent_feishu_id=item.get("parent_id"),
                 ))
+            page_token = d.get("page_token", "")
             if not d.get("has_more"):
+                break
+            # 死循环守卫：has_more=True 但 page_token 与上一轮相同（飞书未推进分页），强制退出。
+            # 注意：先收集本页 items 再 break——本页可能是唯一数据，不得丢弃。
+            if page_token == prev:
                 break
         return out
 
@@ -119,11 +126,6 @@ class RealProvider:
             )
             r.raise_for_status()
             d = r.json()["data"]
-            page_token = d.get("page_token", "")
-            # 死循环守卫：飞书异常返回 has_more=True 但 page_token 与上一轮相同（未推进分页），
-            # 强制退出且不收集本页 items（重复页，sync 按 feishu_user_id upsert 本就会去重）。
-            if d.get("has_more") and page_token == prev:
-                break
             for item in d.get("items", []):
                 # 真实 /contact/v3/users 在应用通讯录权限范围/权限不足时，可能只返回
                 # open_id/union_id 而缺 user_id/name/department_ids/status——全部用 .get 容错，
@@ -136,7 +138,12 @@ class RealProvider:
                     active=(item.get("status") or {}).get("is_activated", True),
                     feishu_open_id=item.get("open_id"),
                 ))
+            page_token = d.get("page_token", "")
             if not d.get("has_more"):
+                break
+            # 死循环守卫：飞书异常返回 has_more=True 但 page_token 与上一轮相同（未推进分页），
+            # 强制退出。注意：先收集本页 items 再 break——本页可能是唯一数据，不得丢弃。
+            if page_token == prev:
                 break
         return out
 
@@ -214,25 +221,26 @@ class RealProvider:
         raw = json.loads(body)
         enc = raw.get("encrypt") if isinstance(raw, dict) else None
 
-        # 签名校验：飞书 X-Lark-Signature = sha256(timestamp + nonce + encrypt_key + 原始 body)。
-        # 仅在配了 encrypt_key 且请求带签名头时强制（headers 经 dict() 后键名小写）。
-        sig = _hdr(headers, "x-lark-signature")
-        if self.s.feishu_encrypt_key and sig:
+        # 签名校验：配置了 encrypt_key 时，飞书会对所有事件（含 url_verification）签名。
+        # 强制要求 X-Lark-Signature 存在且匹配——缺失即拒，防止伪造者通过省略头部绕过。
+        if self.s.feishu_encrypt_key:
+            sig = _hdr(headers, "x-lark-signature")
             ts = _hdr(headers, "x-lark-request-timestamp")
             nonce = _hdr(headers, "x-lark-request-nonce")
             expected = hashlib.sha256(
                 f"{ts}{nonce}{self.s.feishu_encrypt_key}".encode() + body
             ).hexdigest()
-            if not hmac.compare_digest(expected, sig):
-                raise PermissionError("invalid X-Lark-Signature")
+            if not sig or not hmac.compare_digest(expected, sig):
+                raise PermissionError("invalid or missing X-Lark-Signature")
 
         if enc and self.s.feishu_encrypt_key:
             raw = json.loads(self._decrypt(enc))
 
-        # verification_token 校验：事件/url_verification 载荷含 token 字段，比对配置值。
-        token = raw.get("token") if isinstance(raw, dict) else None
-        if self.s.feishu_verification_token and token and token != self.s.feishu_verification_token:
-            raise PermissionError("invalid verification token")
+        # verification_token 校验：配置了 token 时，载荷须含匹配的 token 字段——缺失即拒。
+        if self.s.feishu_verification_token:
+            token = raw.get("token") if isinstance(raw, dict) else None
+            if not token or token != self.s.feishu_verification_token:
+                raise PermissionError("invalid or missing verification token")
         return raw
 
     def _decrypt(self, encrypt: str) -> str:

@@ -68,3 +68,27 @@ def test_cors_rejects_unknown_origin(client):
     r = client.get("/health", headers={"Origin": "http://evil.local"})
     assert r.status_code == 200
     assert r.headers.get("access-control-allow-origin") is None
+
+
+def test_webhook_returns_401_on_unsigned_body_when_encrypt_key_configured():
+    """端到端：配置 encrypt_key 后，未签名请求打到 /api/bot/webhook 应回 401，
+    而非放行触发机器人。验证 bot.py 的 PermissionError→401 包装（此前未覆盖）。"""
+    from unittest.mock import MagicMock
+    from fastapi.testclient import TestClient
+    from app.api.deps import get_db, get_provider
+    from app.config import Settings
+    from app.feishu.real import RealProvider
+    from app.main import create_app
+
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_encrypt_key="mykey", jwt_secret="strong-secret")
+    app = create_app()
+    # 401 路径不触库：db 用 MagicMock 占位；provider 用配了 encrypt_key 的 RealProvider，
+    # 未签名请求应抛 PermissionError，被 bot.webhook 捕获转 401。
+    def _fake_db():
+        yield MagicMock()
+    app.dependency_overrides[get_db] = _fake_db
+    app.dependency_overrides[get_provider] = lambda: RealProvider(s)
+    client = TestClient(app)
+    r = client.post("/api/bot/webhook", content=b'{"type":"url_verification","challenge":"x"}')
+    assert r.status_code == 401
