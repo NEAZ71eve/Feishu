@@ -80,6 +80,7 @@ class RealProvider:
         out: list[DeptInfo] = []
         page_token = ""
         while True:
+            prev = page_token
             params: dict[str, Any] = {"page_size": 50}
             if page_token:
                 params["page_token"] = page_token
@@ -89,13 +90,17 @@ class RealProvider:
             )
             r.raise_for_status()
             d = r.json()["data"]
+            page_token = d.get("page_token", "")
+            # 死循环守卫：page_token 未变却 has_more=True（飞书未推进分页），强制退出且
+            # 不收集本页 items（重复页，sync 按 feishu_dept_id upsert 本就会去重）。
+            if d.get("has_more") and page_token == prev:
+                break
             for item in d.get("items", []):
                 out.append(DeptInfo(
                     feishu_dept_id=item["department_id"],
                     name=item.get("name", ""),
                     parent_feishu_id=item.get("parent_id"),
                 ))
-            page_token = d.get("page_token", "")
             if not d.get("has_more"):
                 break
         return out
@@ -104,6 +109,7 @@ class RealProvider:
         out: list[UserContact] = []
         page_token = ""
         while True:
+            prev = page_token
             params: dict[str, Any] = {"page_size": 50}
             if page_token:
                 params["page_token"] = page_token
@@ -113,6 +119,11 @@ class RealProvider:
             )
             r.raise_for_status()
             d = r.json()["data"]
+            page_token = d.get("page_token", "")
+            # 死循环守卫：飞书异常返回 has_more=True 但 page_token 与上一轮相同（未推进分页），
+            # 强制退出且不收集本页 items（重复页，sync 按 feishu_user_id upsert 本就会去重）。
+            if d.get("has_more") and page_token == prev:
+                break
             for item in d.get("items", []):
                 # 真实 /contact/v3/users 在应用通讯录权限范围/权限不足时，可能只返回
                 # open_id/union_id 而缺 user_id/name/department_ids/status——全部用 .get 容错，
@@ -125,7 +136,6 @@ class RealProvider:
                     active=(item.get("status") or {}).get("is_activated", True),
                     feishu_open_id=item.get("open_id"),
                 ))
-            page_token = d.get("page_token", "")
             if not d.get("has_more"):
                 break
         return out

@@ -61,6 +61,28 @@ def test_real_list_users_handles_missing_user_id():
     assert u.active is True  # status 缺失默认 active
 
 
+def test_list_users_breaks_on_unchanged_page_token():
+    """飞书异常返回 has_more=True 但 page_token 不变时，list_users 不得死循环。"""
+    p = RealProvider(_settings())
+    p._tenant_token = "fake-tenant-token"
+    # 两页都 has_more=True 且 page_token 相同——无守卫会无限循环。
+    fake = {"data": {"items": [{"open_id": "ou_a"}], "has_more": True, "page_token": "stuck"}}
+    calls = {"n": 0}
+
+    class _Resp:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            calls["n"] += 1
+            if calls["n"] > 3:
+                raise AssertionError("list_users did not terminate (infinite loop)")
+            return fake
+
+    with patch("app.feishu.real.httpx.get", return_value=_Resp()):
+        users = p.list_users()
+    assert len(users) == 1
+
+
 def test_real_exchange_oauth_handles_missing_user_id():
     """authen/v1/access_token 在部分应用类型下可能仅返回 open_id/union_id 而无 user_id——
     exchange_oauth 不得 KeyError，应回退 open_id 作为 feishu_user_id。"""
