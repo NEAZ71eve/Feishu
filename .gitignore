@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+*.pyc
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.superpowers/
+# 联调产物：cloudflared 二进制、二维码图片，勿提交
+tools/
+*.png
