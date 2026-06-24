@@ -40,3 +40,16 @@ def test_mock_verify_webhook_returns_event():
     p = MockProvider()
     ev = p.verify_webhook({}, b'{"event_type":"doc_updated","doc_token":"t1"}')
     assert ev["event_type"] == "doc_updated"
+
+
+def test_factory_caches_provider_instance_for_same_app():
+    # 同 (mode, app_id) 应返回同一 provider 实例，使 RealProvider._tenant_token 跨请求复用。
+    p1 = get_provider(Settings(feishu_mode="mock", feishu_app_id="appX"))
+    p2 = get_provider(Settings(feishu_mode="mock", feishu_app_id="appX"))
+    assert p1 is p2
+
+
+def test_factory_returns_distinct_instance_for_distinct_app():
+    p1 = get_provider(Settings(feishu_mode="mock", feishu_app_id="appX"))
+    p2 = get_provider(Settings(feishu_mode="mock", feishu_app_id="appY"))
+    assert p1 is not p2
