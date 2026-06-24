@@ -53,3 +53,18 @@ def test_admin_folder_as_admin(client, monkeypatch):
     r = client.post("/api/admin/folders", headers={"Authorization": f"Bearer {tok}"},
                     json={"feishu_folder_token": "root", "name": "root"})
     assert r.status_code == 200
+
+
+def test_cors_allows_configured_origin(client):
+    # 默认 cors_origin_list = ["http://localhost:5173"]，匹配的 origin 应被回显。
+    r = client.get("/health", headers={"Origin": "http://localhost:5173"})
+    assert r.status_code == 200
+    assert r.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    assert r.headers.get("access-control-allow-credentials") == "true"
+
+
+def test_cors_rejects_unknown_origin(client):
+    # 未列入的 origin 不应回显 allow-origin（收敛跨域面）。
+    r = client.get("/health", headers={"Origin": "http://evil.local"})
+    assert r.status_code == 200
+    assert r.headers.get("access-control-allow-origin") is None

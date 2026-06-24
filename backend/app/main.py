@@ -6,8 +6,10 @@ from app.api import admin, auth, bot, search
 
 def create_app() -> FastAPI:
     app = FastAPI(title="飞书知识库 MVP")
+    from app.config import get_settings
+    cors = get_settings().cors_origin_list
     app.add_middleware(
-        CORSMiddleware, allow_origins=["*"],
+        CORSMiddleware, allow_origins=cors,
         allow_methods=["*"], allow_headers=["*"], allow_credentials=True,
     )
     app.include_router(auth.router, prefix="/api")
