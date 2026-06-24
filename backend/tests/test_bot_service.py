@@ -42,7 +42,8 @@ def test_handle_message_with_message_id_replies(db_session):
     card = handle_message(db_session, p, "ou_u1", "请假", message_id="om_x")
     assert hasattr(p, "last_reply")
     assert p.last_reply[0] == "om_x"
-    assert "请假流程" in str(p.last_reply[1])
+    assert card == p.last_reply[1]  # handle_message 返回值即 reply_message 收到的卡片
+    assert "请假流程" in str(card)
     # reply 路径不应触发 send_message
     assert not hasattr(p, "last_sent")
 

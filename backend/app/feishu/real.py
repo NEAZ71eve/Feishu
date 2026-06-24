@@ -83,8 +83,12 @@ class RealProvider:
             feishu_open_id=data.get("open_id"),
         )
 
-    def list_departments(self) -> list[DeptInfo]:
-        out: list[DeptInfo] = []
+    def _contact_pages(self, path: str):
+        """分页拉取 /contact/v3 资源，逐页 yield data 字典。
+
+        含 page_token 死循环守卫：飞书异常返回 has_more=True 但 page_token 未推进时强制退出。
+        先 yield 本页 data（调用方收集 items）再判断终止——本页可能是唯一数据，不得丢弃。
+        """
         page_token = ""
         while True:
             prev = page_token
@@ -92,40 +96,33 @@ class RealProvider:
             if page_token:
                 params["page_token"] = page_token
             r = httpx.get(
-                f"{self.base}/contact/v3/departments",
+                f"{self.base}{path}",
                 headers=self._auth_headers(), params=params, timeout=10,
             )
             r.raise_for_status()
             d = r.json()["data"]
+            yield d
+            page_token = d.get("page_token", "")
+            if not d.get("has_more"):
+                break
+            # 死循环守卫：has_more=True 但 page_token 与上一轮相同（飞书未推进分页），强制退出。
+            if page_token == prev:
+                break
+
+    def list_departments(self) -> list[DeptInfo]:
+        out: list[DeptInfo] = []
+        for d in self._contact_pages("/contact/v3/departments"):
             for item in d.get("items", []):
                 out.append(DeptInfo(
                     feishu_dept_id=item["department_id"],
                     name=item.get("name", ""),
                     parent_feishu_id=item.get("parent_id"),
                 ))
-            page_token = d.get("page_token", "")
-            if not d.get("has_more"):
-                break
-            # 死循环守卫：has_more=True 但 page_token 与上一轮相同（飞书未推进分页），强制退出。
-            # 注意：先收集本页 items 再 break——本页可能是唯一数据，不得丢弃。
-            if page_token == prev:
-                break
         return out
 
     def list_users(self) -> list[UserContact]:
         out: list[UserContact] = []
-        page_token = ""
-        while True:
-            prev = page_token
-            params: dict[str, Any] = {"page_size": 50}
-            if page_token:
-                params["page_token"] = page_token
-            r = httpx.get(
-                f"{self.base}/contact/v3/users",
-                headers=self._auth_headers(), params=params, timeout=10,
-            )
-            r.raise_for_status()
-            d = r.json()["data"]
+        for d in self._contact_pages("/contact/v3/users"):
             for item in d.get("items", []):
                 # 真实 /contact/v3/users 在应用通讯录权限范围/权限不足时，可能只返回
                 # open_id/union_id 而缺 user_id/name/department_ids/status——全部用 .get 容错，
@@ -138,13 +135,6 @@ class RealProvider:
                     active=(item.get("status") or {}).get("is_activated", True),
                     feishu_open_id=item.get("open_id"),
                 ))
-            page_token = d.get("page_token", "")
-            if not d.get("has_more"):
-                break
-            # 死循环守卫：飞书异常返回 has_more=True 但 page_token 与上一轮相同（未推进分页），
-            # 强制退出。注意：先收集本页 items 再 break——本页可能是唯一数据，不得丢弃。
-            if page_token == prev:
-                break
         return out
 
     def list_folder_docs(self, folder_token: str) -> list[DocMeta]:
@@ -239,7 +229,7 @@ class RealProvider:
         # verification_token 校验：配置了 token 时，载荷须含匹配的 token 字段——缺失即拒。
         if self.s.feishu_verification_token:
             token = raw.get("token") if isinstance(raw, dict) else None
-            if not token or token != self.s.feishu_verification_token:
+            if not token or not hmac.compare_digest(token, self.s.feishu_verification_token):
                 raise PermissionError("invalid or missing verification token")
         return raw
 

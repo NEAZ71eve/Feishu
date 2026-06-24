@@ -2,11 +2,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import admin, auth, bot, search
+from app.config import get_settings
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="飞书知识库 MVP")
-    from app.config import get_settings
     cors = get_settings().cors_origin_list
     app.add_middleware(
         CORSMiddleware, allow_origins=cors,
@@ -21,7 +21,6 @@ def create_app() -> FastAPI:
     def health():
         return {"ok": True}
 
-    from app.config import get_settings
     from app.db import SessionLocal, engine
     from app.models import SyncFolder
     from app.models.base import Base

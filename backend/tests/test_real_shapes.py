@@ -304,7 +304,8 @@ def test_epoch_to_iso_emits_no_deprecation_warning():
     from app.feishu.real import _epoch_to_iso
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
-        assert _epoch_to_iso("1717200000") is not None
+        assert _epoch_to_iso("1717200000") == datetime.fromtimestamp(
+            1717200000, tz=timezone.utc).replace(tzinfo=None).isoformat()
 
 
 def test_webhook_signature_verified_when_configured():
@@ -379,13 +380,12 @@ def test_webhook_rejects_absent_token_when_configured():
 
 
 def test_decrypt_rejects_invalid_padding():
-    """篡改密文导致 PKCS7 填充非法时，_decrypt 应抛错而非返回乱码。"""
-    import base64
+    """篡改密文导致 PKCS7 填充非法时，_decrypt 应抛 ValueError 而非返回乱码。"""
     import pytest
     s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
                  feishu_encrypt_key="mykey", jwt_secret="strong-secret")
     p = RealProvider(s)
-    # 16 字节随机 iv + 16 字节全 0xff（非合法 PKCS7 填充），base64 编码。
+    # 16 字节固定 iv + 16 字节全 0xff（非合法 PKCS7 填充），base64 编码。
     bad = base64.b64encode(b"0123456789abcdef" + b"\xff" * 16).decode()
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         p._decrypt(bad)

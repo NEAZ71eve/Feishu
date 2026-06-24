@@ -53,3 +53,14 @@ def test_factory_returns_distinct_instance_for_distinct_app():
     p1 = get_provider(Settings(feishu_mode="mock", feishu_app_id="appX"))
     p2 = get_provider(Settings(feishu_mode="mock", feishu_app_id="appY"))
     assert p1 is not p2
+
+
+def test_factory_caches_real_provider_instance():
+    # real 模式同样按 (mode, app_id) 缓存——RealProvider 构造不发网络请求（token 懒加载）。
+    from app.feishu.real import RealProvider
+    s = Settings(feishu_mode="real", feishu_app_id="appR",
+                 feishu_app_secret="x", jwt_secret="s")
+    p1 = get_provider(s)
+    p2 = get_provider(s)
+    assert isinstance(p1, RealProvider)
+    assert p1 is p2
