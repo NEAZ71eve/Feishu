@@ -226,15 +226,15 @@ class RealProvider:
         return raw
 
     def _decrypt(self, encrypt: str) -> str:
-        import base64
-        import hashlib
-
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives import padding as sympad
 
         key = hashlib.sha256(self.s.feishu_encrypt_key.encode()).digest()
         data = base64.b64decode(encrypt)
         iv, ciphertext = data[:16], data[16:]
         decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
         padded = decryptor.update(ciphertext) + decryptor.finalize()
-        pad_len = padded[-1]
-        return padded[:-pad_len].decode()
+        # 用 cryptography 的 PKCS7 unpadder 校验填充合法性——非法填充抛 ValueError，
+        # 避免手动切片在篡改密文上静默返回乱码。
+        unpadder = sympad.PKCS7(128).unpadder()
+        return (unpadder.update(padded) + unpadder.finalize()).decode()

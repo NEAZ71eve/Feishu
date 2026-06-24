@@ -262,3 +262,16 @@ def test_webhook_accepts_matched_verification_token():
     body = b'{"type":"url_verification","challenge":"ok","token":"real-tok"}'
     out = p.verify_webhook({}, body)
     assert out["challenge"] == "ok"
+
+
+def test_decrypt_rejects_invalid_padding():
+    """篡改密文导致 PKCS7 填充非法时，_decrypt 应抛错而非返回乱码。"""
+    import base64
+    import pytest
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_encrypt_key="mykey", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    # 16 字节随机 iv + 16 字节全 0xff（非合法 PKCS7 填充），base64 编码。
+    bad = base64.b64encode(b"0123456789abcdef" + b"\xff" * 16).decode()
+    with pytest.raises(Exception):
+        p._decrypt(bad)
