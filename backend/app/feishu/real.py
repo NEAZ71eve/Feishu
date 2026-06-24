@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import hmac
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -19,6 +22,11 @@ def _epoch_to_iso(v: str | None) -> str | None:
     if n > 1_000_000_000_000:  # 毫秒
         n //= 1000
     return datetime.fromtimestamp(n, tz=timezone.utc).replace(tzinfo=None).isoformat()
+
+
+def _hdr(headers: dict[str, str], name: str) -> str:
+    """大小写不敏感取 header 值（FastAPI request.headers 经 dict() 后键名小写）。"""
+    return headers.get(name) or headers.get(name.title()) or ""
 
 
 class RealProvider:
@@ -192,13 +200,29 @@ class RealProvider:
             log.error("%s body=%s", msg, r.text[:200])
 
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> dict[str, Any]:
-        import base64
-        import hashlib
-
+        # opt-in 安全校验：仅在配置了对应密钥时启用，本地空配置开发可跳过。
         raw = json.loads(body)
         enc = raw.get("encrypt") if isinstance(raw, dict) else None
+
+        # 签名校验：飞书 X-Lark-Signature = sha256(timestamp + nonce + encrypt_key + 原始 body)。
+        # 仅在配了 encrypt_key 且请求带签名头时强制（headers 经 dict() 后键名小写）。
+        sig = _hdr(headers, "x-lark-signature")
+        if self.s.feishu_encrypt_key and sig:
+            ts = _hdr(headers, "x-lark-request-timestamp")
+            nonce = _hdr(headers, "x-lark-request-nonce")
+            expected = hashlib.sha256(
+                f"{ts}{nonce}{self.s.feishu_encrypt_key}".encode() + body
+            ).hexdigest()
+            if not hmac.compare_digest(expected, sig):
+                raise PermissionError("invalid X-Lark-Signature")
+
         if enc and self.s.feishu_encrypt_key:
             raw = json.loads(self._decrypt(enc))
+
+        # verification_token 校验：事件/url_verification 载荷含 token 字段，比对配置值。
+        token = raw.get("token") if isinstance(raw, dict) else None
+        if self.s.feishu_verification_token and token and token != self.s.feishu_verification_token:
+            raise PermissionError("invalid verification token")
         return raw
 
     def _decrypt(self, encrypt: str) -> str:

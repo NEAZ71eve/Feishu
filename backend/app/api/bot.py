@@ -1,7 +1,7 @@
 import json
 import logging
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_provider
@@ -19,7 +19,11 @@ async def webhook(
     provider: FeishuProvider = Depends(get_provider),
 ):
     body = await request.body()
-    event = provider.verify_webhook(dict(request.headers), body)
+    try:
+        event = provider.verify_webhook(dict(request.headers), body)
+    except PermissionError as e:
+        # 签名/token 校验失败：返回 401，避免伪造事件触发机器人。
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(e))
     if event.get("type") == "url_verification":
         return {"challenge": event.get("challenge", "")}
     # MVP：仅处理 IM 消息事件

@@ -213,3 +213,52 @@ def test_epoch_to_iso_emits_no_deprecation_warning():
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         assert _epoch_to_iso("1717200000") is not None
+
+
+def test_webhook_signature_verified_when_configured():
+    """配置 encrypt_key 后，携带正确 X-Lark-Signature 的请求应通过校验。"""
+    import hashlib
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_encrypt_key="sek", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    body = b'{"type":"url_verification","challenge":"ok"}'
+    ts, nonce = "1700000000", "n1"
+    sig = hashlib.sha256(f"{ts}{nonce}sek".encode() + body).hexdigest()
+    headers = {"X-Lark-Signature": sig, "X-Lark-Request-Timestamp": ts,
+               "X-Lark-Request-Nonce": nonce}
+    out = p.verify_webhook(headers, body)
+    assert out["challenge"] == "ok"
+
+
+def test_webhook_signature_rejects_tampered():
+    """配置 encrypt_key 后，错误签名应抛 PermissionError，不得放行。"""
+    import pytest
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_encrypt_key="sek", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    body = b'{"type":"url_verification","challenge":"x"}'
+    headers = {"X-Lark-Signature": "deadbeef", "X-Lark-Request-Timestamp": "1",
+               "X-Lark-Request-Nonce": "n"}
+    with pytest.raises(PermissionError):
+        p.verify_webhook(headers, body)
+
+
+def test_webhook_rejects_mismatched_verification_token():
+    """配置 verification_token 后，载荷 token 不匹配应抛 PermissionError。"""
+    import pytest
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_verification_token="real-tok", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    body = b'{"type":"url_verification","challenge":"x","token":"wrong"}'
+    with pytest.raises(PermissionError):
+        p.verify_webhook({}, body)
+
+
+def test_webhook_accepts_matched_verification_token():
+    """载荷 token 与配置一致时放行。"""
+    s = Settings(feishu_mode="real", feishu_app_id="ai", feishu_app_secret="as",
+                 feishu_verification_token="real-tok", jwt_secret="strong-secret")
+    p = RealProvider(s)
+    body = b'{"type":"url_verification","challenge":"ok","token":"real-tok"}'
+    out = p.verify_webhook({}, body)
+    assert out["challenge"] == "ok"
